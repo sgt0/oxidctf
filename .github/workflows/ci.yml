@@ -49,9 +49,6 @@ jobs:
         with:
           target: ${{ matrix.target }}
 
-      - name: Print available CPUs
-        run: rustup run stable rustc --print target-cpus
-
       - name: Build
         run: cargo build --release --target ${{ matrix.target }}
 
