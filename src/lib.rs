@@ -3,15 +3,19 @@ use std::ffi::{CStr, CString, c_void};
 use const_str::cstr;
 use ndarray::Array2;
 use oxiblas_ndarray::blas::gemm_ndarray;
-use vapours::{enums::ColorRange, frame::VapoursVideoFrame, generic::HoldsVideoFormat};
+use vapours::{
+  enums::ColorRange,
+  frame::{VapoursVideoFrame, VapoursVideoFrameMut},
+  generic::HoldsVideoFormat,
+};
 use vapoursynth4_rs::{
   SampleType, VideoInfo,
   core::CoreRef,
   declare_plugin,
   ffi::VSFrame,
-  frame::{Frame, FrameContext, VideoFrame},
+  frame::{FrameContext, VideoFrame, VideoFrameMut},
   key,
-  map::{AppendMode, MapRef, Value},
+  map::{AppendMode, MapMut, MapRef, Value},
   node::{
     ActivationReason, Dependencies, Filter, FilterDependency, Node, RequestPattern, VideoNode,
   },
@@ -79,7 +83,7 @@ struct DctFilter {
 }
 
 impl DctFilter {
-  fn filter_plane<T: Pixel>(&self, src: &VideoFrame, dst: &mut VideoFrame, plane: i32) {
+  fn filter_plane<T: Pixel>(&self, src: &VideoFrame, dst: &mut VideoFrameMut, plane: i32) {
     let n = self.nsize;
     let nn = n * n;
     let width = src.frame_width(plane) as usize;
@@ -230,9 +234,9 @@ impl Filter for DctFilter {
 
   fn create(
     input: MapRef<'_>,
-    mut output: MapRef<'_>,
-    _data: Option<Box<Self::FilterData>>,
-    mut core: CoreRef<'_>,
+    mut output: MapMut<'_>,
+    _data: Option<&Self::FilterData>,
+    core: CoreRef<'_>,
   ) -> Result<(), Self::Error> {
     let Ok(node) = input.get_video_node(key!(c"clip"), 0) else {
       return Err(cstr!("oxidctf.DCTFilter: failed to get clip.").to_owned());
@@ -365,7 +369,7 @@ impl Filter for DctFilter {
     }];
 
     core.create_video_filter(
-      output,
+      &mut output,
       cstr!("DCTFilter"),
       &vi,
       Box::new(filter),
@@ -416,14 +420,19 @@ impl Filter for DctFilter {
           .collect();
         let planes = [0, 1, 2];
 
-        let mut dst = core.new_video_frame2(
-          &info.format,
-          info.width,
-          info.height,
-          &plane_src,
-          &planes,
-          Some(&src),
-        );
+        // SAFETY: `info` describes the source node, whose format and
+        // dimensions are constant. Both arrays have 3 entries, and every
+        // non-null entry is `src`, which has the same format and size.
+        let mut dst = unsafe {
+          core.new_video_frame2(
+            &info.format,
+            info.width,
+            info.height,
+            &plane_src,
+            &planes,
+            Some(&src),
+          )
+        };
 
         for plane in (0..num_planes).filter(|&plane| self.process_planes[plane as usize]) {
           match (info.format.sample_type, info.format.bytes_per_sample) {
@@ -433,7 +442,7 @@ impl Filter for DctFilter {
           }
         }
 
-        return Ok(Some(dst));
+        return Ok(Some(dst.freeze()));
       }
       ActivationReason::Error => {}
     }
